@@ -1,14 +1,14 @@
-# TTS Multi-Voice Audio Generator v2.0.11
+# TTS Multi-Voice Audio Generator v2.0.12
 
-## Improvements
+## Fixes
 
-- **Graceful Azure → Edge → Piper degradation** — when Azure Speech is the active online engine and a segment keeps failing after its retries, synthesis now degrades to **Edge** (the same Microsoft neural voices, still online and natural) before falling back to the offline **Piper** engine. Previously an Azure failure dropped straight from a natural online voice to the mechanical offline voice. This chain is Azure-only, because Azure and Edge share the same neural voice catalog (a voice short name like `zh-CN-XiaoxiaoNeural` works on both); Google / iFlytek / Volcengine voices have no equivalent in Edge, so they keep failing fast rather than swapping to a stranger's voice.
-- **Pause markers clamped to a safe range** — millisecond pause markers `[n]` are now clamped to **10–10000 ms** when the script is parsed, matching the editor toolbar's pause input limits. The text-paste path bypasses the UI validation, so a pasted out-of-range pause such as `[9999999999]` used to crash the app by allocating a multi-gigabyte silence buffer. The silence generator clamps defensively again as a second layer of protection.
+- **Truncated cloud audio is no longer cached permanently** — one-shot REST engines (Azure / Google) now get a synthesis integrity check: the transport layer compares `Content-Length` against the bytes actually received, and the content layer cross-checks the decoded duration against a text-derived duration floor, so a truncated segment is retried instead of written to the cache. Previously only the Edge streaming path had this protection.
+- **Windows signing certificate password moved to a repository secret** — the certificate password is no longer hard-coded in the repo; CI injects it via `WIN_CODESIGN_PASSWORD`. When unset locally, the build degrades to unsigned so development is not blocked.
 
 ## Engineering
 
-- **i18n** — all 9 language packs gain the new `tts.edgeFallback` key, shown when an Azure segment fails and the app falls back to Edge.
-- **Testing** — `tests/textParser.test.ts` gains 4 pause-clamp cases (oversized value, 20-digit overflow, undersized value, boundary values 10 / 10000); the full suite passes with **246 cases** (19 files), with no new `typecheck` or `lint` errors.
+- Docs aligned with the actual structure: the `audioProcessor/` directory, 3-platform CI jobs, and 15 release assets.
+- New integrity-check unit tests (`tests/integrity.test.ts`).
 
 ---
 

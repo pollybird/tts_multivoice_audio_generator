@@ -1,6 +1,6 @@
 # TTS 多角色音频生成器 使用手册
 
-**TTS 多角色音频生成器**（v2.0.11）
+**TTS 多角色音频生成器**（v2.0.12）
 
 一个将带标记的文本脚本转换为多人配音音频的桌面应用。它默认利用微软 Edge 在线语音合成服务（亦可选配内置离线引擎，或接入 Google / 讯飞 / 火山等云语音服务商），让你为不同的说话人分配不同的神经网络音色，在一个脚本里自由切换角色、控制停顿、插入提示音，并支持配乐，最终导出为 WAV / MP3 / OGG / FLAC 音频文件。
 
@@ -682,7 +682,7 @@ tts_multivoice_audio_generator/
 │   └── publish-gitcode.mjs            GitCode Release 镜像上传
 ├── .github/workflows/
 │   ├── ci.yml                typecheck / lint / test / e2e
-│   └── release.yml           v* 标签触发三平台发布（build-linux-win + build-mac 两作业）
+│   └── release.yml           v* 标签触发三平台发布（build-linux / build-windows / build-mac 三作业）
 ├── electron-builder.yml      打包配置（NSIS / DMG / AppImage / deb / rpm）
 ├── electron.vite.config.ts   electron-vite 配置
 └── package.json
@@ -906,9 +906,10 @@ npm run build:all         # linux + win + mac（CI 发版用）
    git push origin v2.0.x
    ```
 
-2. `.github/workflows/release.yml` 自动（拆为两个作业）：
-   - `build-linux-win`（Ubuntu）：`npm ci` 后构建 Linux + Windows 全套安装包 + blockmap + `latest.yml` / `latest-linux.yml`，发布到 GitHub Release；
-   - `build-mac`（macOS，依赖前一作业）：构建 macOS DMG，并拉取已发布的 Linux/Windows 附件一并补传（macOS 产物自 v2.0.9 起仅为 DMG，不再产 zip）；
+2. `.github/workflows/release.yml` 自动（拆为三个作业，依次在原生 runner 上构建）：
+   - `build-linux`（Ubuntu）：`npm ci` 后构建 Linux 全套安装包（AppImage / deb / rpm）+ blockmap + `latest-linux.yml`，发布到 GitHub Release；
+   - `build-windows`（Windows，依赖前一作业）：构建 Windows NSIS 安装包 + blockmap + `latest.yml`，并用 `Get-AuthenticodeSignature` 校验自签名（证书密码由仓库 Secret `WIN_CODESIGN_PASSWORD` 注入；未配置则构建降级为未签名，并在校验步骤失败）；
+   - `build-mac`（macOS，依赖前两个作业）：构建 macOS DMG，并拉取已发布的 Linux/Windows 附件一并补传（macOS 产物自 v2.0.9 起仅为 DMG，不再产 zip）；
    - 以 `softprops/action-gh-release` 发布到 GitHub Release；
    - 若配置了 `GITCODE_TOKEN`：推送标签到 GitCode 并执行 `node scripts/publish-gitcode.mjs` 镜像附件（含 `.dmg`；已存在附件自动跳过——GitCode 不支持覆盖）；
    - Gitee 受单附件 100MB 限制，需手动创建源码 Release 并在说明中引导到 GitHub/GitCode 下载。
@@ -952,7 +953,7 @@ GITCODE_TOKEN=xxx npm run release:gitcode   # 镜像到 GitCode
 
 ---
 
-_本手册基于 v2.0.11 编写。界面文案随所选语言变化，图中文字以实际显示为准。_
+_本手册基于 v2.0.12 编写。界面文案随所选语言变化，图中文字以实际显示为准。_
 
 ---
 
@@ -960,6 +961,7 @@ _本手册基于 v2.0.11 编写。界面文案随所选语言变化，图中文�
 
 | 版本    | 主要内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| v2.0.12 | **云引擎合成完整性校验补齐**：Azure / Google 一次性 REST 引擎新增传输层（`Content-Length` 与实收字节比对）与内容层（文本时长下限交叉验证解码时长）截断检测，截断片段触发重试而非永久落盘缓存（此前仅 Edge 流式路径受保护）；**Windows 代码签名证书密码移出仓库**，改由仓库 Secret `WIN_CODESIGN_PASSWORD` 注入，本地未配置时降级未签名；文档对齐 `audioProcessor/` 目录、3 平台 CI 作业、15 附件；新增 `tests/integrity.test.ts`（8 例） |
 | v2.0.11 | **Azure → Edge → Piper 降级链**：Azure 作为在线引擎时，单段重试失败后先降级到 Edge（同属微软神经网络音色，仍是在线自然音），再失败才回退离线 Piper，尽可能保留在线自然音（仅 Azure，因其他云音色在 Edge 无对应发音人）；**停顿标记 `[n]` 夹取到 10–10000 毫秒**（解析时，与编辑器限制一致），修复粘贴越界停顿如 `[9999999999]` 导致的崩溃；9 种语言包新增 `tts.edgeFallback`；新增 4 个停顿夹取单测，单测增至 246 例                                                                                                                                                                                                                                                                                                                                                                                                           |
 | v2.0.10 | **Azure 语音**可替换默认的 Edge 在线引擎与音色目录（设置 → 语音服务商；31 个全球 + 3 个中国区/21Vianet 区域自动解析到 `*.tts.speech.azure.cn`，自定义端点优先；实时 `voices/list` 含 `StyleList`）；六个语气标签在音色 `StyleList` 支持时以 Azure SSML `<mstts:express-as>` 原生渲染，否则回退为韵律偏移；订阅密钥经 `safeStorage` 落盘加密；重试上限 3 次并使用独立的 `azure` 缓存维度。角色上限由 4 提升至 **15（A–O）**，默认仍启用 A–D；`RoleId`/常量/textParser/编辑器高亮全覆盖；角色设置改网格布局并新增「添加角色 / 移除角色」（达 15 上限禁用并提示）；编辑器工具栏新增「更多角色」下拉插入 E–O；`activeRoleIds` 与 `roleSettings` 跨重启持久化；加载含 E–O 的配置时自动展开角色列表；i18n 新增 `roles.*`；新增 `tests/roleIds.test.ts` / `tests/toneRender.test.ts` / `tests/azureProvider.test.ts`，单测增至 243 例 |
 | v2.0.9  | 云服务商凭据改用 Electron **`safeStorage`（系统钥匙串）加密落盘**（getSetting/setSetting 透明加解密，启用开关保持明文，不可用时回退明文，解密失败视为历史明文迁移，空串不加密）；移除误装的 `build` 依赖；**macOS 产物由 zip 改为 dmg**，发布 workflow 拆为 `build-linux-win` + `build-mac` 两作业                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |

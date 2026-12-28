@@ -2,6 +2,18 @@
 
 > **Renamed (Dec 2026):** this project was renamed from **Edge-TTS Multi-Voice Audio Generator** to **TTS Multi-Voice Audio Generator**, and the repository from `edge_tts_roles_electron` to `tts_multivoice_audio_generator`. Only the project / UI display names and the repository slug changed; the default engine is still Microsoft Edge TTS and internal identifiers (`edge-tts-roles`) are unchanged. Entries below retain their original historical wording.
 
+## v2.0.12
+
+### Fixes
+
+- **Cloud-engine synthesis integrity check added** — previously the "triple integrity check" (stream finalization signal / server-declared end offset / word-boundary text tail alignment) only applied to the Edge streaming path. Azure / Google are one-shot REST responses with no `turn.end` and no `WordBoundary`, so all three checks were bypassed: a truncated audio clip that decoded to non-empty PCM was treated as complete and **cached permanently**, reproducing the missing-tail bug on every subsequent cache hit. These metadata-free engines now get two independent priors (new pure module `src/main/tts/provider/integrity.ts`): (1) transport layer — when the server declares `Content-Length`, the bytes actually received must not be fewer than declared, otherwise the segment is marked incomplete and retried; (2) content layer — the provider returns `expectedMinMs` (a conservative duration floor derived from the text character count and the fastest plausible speech rate), and the orchestrator retries if the decoded duration falls below it. `SynthesisOutcome` gains the optional `expectedMinMs` field; both the raw and non-raw paths in `SegmentSynthesizer` honor it. Edge's existing triple check is unchanged.
+- **Windows code-signing certificate rotated + password removed from the repo** — because the old password was committed in plaintext in `electron-builder.yml` and is thus exposed in historical commits, a brand-new self-signed certificate (fresh key pair) has been generated to replace `build/win-codesign.pfx` / `build/win-codesign.cer`. It keeps the same subject (`CN=Taizhou Jiangyan Zhongyu Information Technology Co., Ltd.`) and the same extensions (`CA:TRUE` / `Code Signing` / `Digital Signature`), so the publisher identity is unchanged; validity is 20 years, and the SHA-256 fingerprint changed from `7E:46:1D…` to `2C:3A:4B…`, invalidating the old certificate. `electron-builder.yml` no longer hard-codes `certificatePassword`; it is injected at build time via the `WIN_CODESIGN_PASSWORD` environment variable (read by `scripts/package-dist.mjs`, which also honors `CSC_KEY_PASSWORD`). The CI `build-windows` job injects it from the repository secret.
+
+### Engineering
+
+- **Docs aligned** — `README_CN.md` / `README.md`: the project-structure tree now shows the `audioProcessor/` directory instead of the stale `audioProcessor.ts`; the automated-release section now describes the actual 3 jobs (`build-linux` / `build-windows` / `build-mac`) and 15 assets (previously stated 2 jobs / 17 assets). `MANUAL_CN.md` / `MANUAL.md` updated in parallel.
+- **Testing** — new `tests/integrity.test.ts` (8 cases, covering the duration-floor estimate and `Content-Length` parsing); `tests/azureProvider.test.ts` and `tests/googleProvider.test.ts` each gain a transport-truncation case and updated success assertions.
+
 ## v2.0.11
 
 ### Improvements

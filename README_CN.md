@@ -32,6 +32,7 @@
 - **云语音服务商（v2.0.8）**——自带凭据接入 **Google Cloud Text-to-Speech**、**科大讯飞**与**火山引擎**（**设置 → 语音服务商**，支持一键连接测试）。启用的服务商音色以独立分组进入发音人下拉；合成共享同一缓存/字幕管线，**仅离线**模式下云音色隐藏，文本不出本机。
 - **Azure 语音引擎（v2.0.10）**——在「设置 → 语音服务商」中填入你的 Azure 语音订阅密钥，即可替换默认的 Edge 在线引擎与音色目录（音色经 Azure `voices/list` 接口实时拉取，每个音色附带其 `StyleList`）。支持 31 个全球区域，外加三个 Azure 中国区（21Vianet）区域——`chinaeast2`、`chinanorth2`、`chinanorth3`——它们会自动解析到独立的 `*.tts.speech.azure.cn` 主权云域名（自定义端点优先）。一键「测试连接」可端到端验证密钥；未配置 Azure 时，默认仍使用 Edge 引擎，行为不变。
 - **更稳健的合成（v2.0.11）**——Azure 作为在线引擎时，单段重试失败后先降级到 **Edge**（同属微软神经网络音色，仍是在线自然音），再失败才回退离线 Piper，尽可能保留在线自然音；毫秒停顿标记 `[n]` 在解析时夹取到 10–10000 毫秒（与编辑器输入限制一致），粘贴含越界停顿（如 `[9999999999]`）的文本不再打崩程序。
+- **云引擎合成完整性校验（v2.0.12）**——Azure / Google 等一次性 REST 引擎补齐截断检测：传输层比对 `Content-Length` 与实收字节、内容层用文本时长下限校验解码音频，截断片段触发重试而非落盘缓存（此前仅 Edge 流式路径受保护）；Windows 代码签名证书密码移出仓库，改由仓库 Secret `WIN_CODESIGN_PASSWORD` 注入。
 - **语气标签（v2.0.8）**——六种语气标记（`[happy]`、`[sad]`、`[angry]`、`[gentle]`、`[excited]`、`[calm]`）配合闭合标签，对所围文本叠加语速/音量/音调偏移；偏移叠加在角色设置之上，对所有引擎通用；编辑器可对选中文本两端包裹或直接插入成对标签。在 `StyleList` 声明了对应风格的 Azure 音色上，六种语气会以 SSML `<mstts:express-as>` 原生渲染（`cheerful` / `sad` / `angry` / `gentle` / `excited` / `calm`）；否则回退为语速/音量/音调偏移。
 - **字幕同步生成（v2.0.5）**——导出音频的同时生成 LRC / SRT 字幕，时间戳与输出音频样本级对齐；LRC 角色以全角【A】前缀标注（SRT 为 `[A]` 前缀），前奏 / 尾声自动偏移。
 - **附加音频（v2.0.0）**——可选择本地音频文件作为**前奏**、**尾声**和**背景音乐**，每路支持独立的 0–100% 音量调节；背景音乐自动循环铺满整段语音。
@@ -101,7 +102,7 @@ src/
 │   │                     piper/ 离线引擎、voiceCatalog、segmentCache 片段缓存、
 │   │                     segmentSynthesizer 流式合成）
 │   ├── subtitles.ts      字幕生成（LRC/SRT，样本级对齐）
-│   ├── audioProcessor.ts PCM 运算 + ffmpeg 编解码（24kHz 双声道 f32）
+│   ├── audioProcessor/  PCM 运算 + ffmpeg 编解码（24kHz 双声道 f32；index / pcmOps / ffmpegOps / types）
 │   ├── ipc.ts            IPC 处理、文件对话框、配置导入导出
 │   ├── menu.ts           本地化应用菜单
 │   ├── updater.ts        自动更新（确认弹窗、手动/静默检查）
@@ -178,7 +179,7 @@ npm run build:all        # 依次执行 linux + win + mac:dmg（mac 部分需在
 
 #### 自动发版（GitHub Actions，推荐）
 
-1. 推送 `v*` 标签触发 [release 工作流](./.github/workflows/release.yml)：`build-linux-win` 在 `ubuntu-latest` 运行（Linux 安装包 + Windows NSIS via Wine + 签名校验），随后 `build-mac` 在 `macos-latest` 运行（DMG；DMG 创建依赖 macOS 工具链）并依赖前者。全部安装包、blockmap 与三个 `latest*.yml`（共 17 个附件）发布到 GitHub Release。
+1. 推送 `v*` 标签触发 [release 工作流](./.github/workflows/release.yml)：三个作业依次在原生 runner 上构建——`build-linux`（`ubuntu-latest`，Linux AppImage / deb / rpm）、`build-windows`（`windows-latest`，Windows NSIS + 自签名校验，证书密码由仓库 Secret `WIN_CODESIGN_PASSWORD` 注入）、`build-mac`（`macos-latest`，DMG；DMG 创建依赖 macOS 工具链，依赖前两个作业）。全部安装包、blockmap 与三个 `latest*.yml`（共 15 个附件）发布到 GitHub Release。
 2. 在仓库 **Settings → Secrets and variables → Actions** 配置 `GITCODE_TOKEN` 后，`build-mac` 作业会从已发布的 GitHub Release 拉取 Linux/Windows 附件，合并后通过 `scripts/publish-gitcode.mjs` 镜像全部附件到 GitCode，并推送标签到 GitCode（已存在的同名附件会跳过——GitCode 不支持 API 删除/覆盖）。
 3. Gitee 受单附件 100MB 限制，仍需手动创建仅含源码包的 Release，并在说明中引导到 GitHub/GitCode 下载。
 4. Release 的中英发布说明需在发布后在各平台网页补充（Gitee 仅中文）。推送到 main 的每次提交与 PR 会由 [ci 工作流](./.github/workflows/ci.yml) 自动执行 typecheck / lint / 单元测试。

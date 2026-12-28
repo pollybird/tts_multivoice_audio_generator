@@ -2,6 +2,18 @@
 
 > **更名说明（2026 年 12 月）：** 本项目已由 **Edge-TTS 多角色音频生成器** 更名为 **TTS 多角色音频生成器**，仓库由 `edge_tts_roles_electron` 更名为 `tts_multivoice_audio_generator`。仅项目 / 界面显示名与仓库名变更，默认引擎仍是微软 Edge TTS，内部标识（`edge-tts-roles`）保持不变。下方历史条目保留原文措辞。
 
+## v2.0.12
+
+### 修复
+
+- **云引擎合成完整性校验补齐**：此前「合成完整性三重校验」（流收尾信号 / 服务端宣告终点 / 逐词文本尾部对齐）只对 Edge 流式路径生效——Azure / Google 是一次性 REST 响应，没有 `turn.end` 与 `WordBoundary`，三项全部被绕过，导致截断的音频只要能解码出非空 PCM 就会被当作完整并**永久落盘缓存**，下次同文本命中缓存即永久复现「结尾丢失」。现在为这类无服务端元数据的引擎补上两项独立先验（新增纯函数模块 `src/main/tts/provider/integrity.ts`）：① 传输层——服务端宣告 `Content-Length` 时，实际收到字节数不得少于宣告值，不足即判不完整并触发重试；② 内容层——provider 返回 `expectedMinMs`（按文本字符数与最快可信语速推导的保守时长下限），编排器解码后若实际时长短于该下限则判截断重试。`SynthesisOutcome` 新增可选字段 `expectedMinMs`；`SegmentSynthesizer` 的 raw 与非 raw 两条路径都接入该校验。Edge 既有三重校验保持不变。
+- **Windows 代码签名证书更换 + 密码移出仓库**：由于旧密码曾随 `electron-builder.yml` 明文入库、已在历史 commit 中公开，已生成**全新密钥对**的自签名证书替换 `build/win-codesign.pfx` / `build/win-codesign.cer`（保持相同 subject `CN=Taizhou Jiangyan Zhongyu Information Technology Co., Ltd.`、相同扩展 `CA:TRUE` / `Code Signing` / `Digital Signature`，发布者标识不变，20 年有效期；SHA-256 指纹由 `7E:46:1D…` 变更为 `2C:3A:4B…`），旧证书即作废。`electron-builder.yml` 不再硬编码 `certificatePassword`，改由构建时环境变量 `WIN_CODESIGN_PASSWORD` 注入（`scripts/package-dist.mjs` 读取，兼容 `CSC_KEY_PASSWORD`）；CI 的 `build-windows` 作业从仓库 Secret 注入。
+
+### 工程
+
+- **文档对齐**：`README_CN.md` / `README.md` 项目结构中的 `audioProcessor.ts` 更正为 `audioProcessor/` 目录；自动发版说明更正为实际的 3 个作业（`build-linux` / `build-windows` / `build-mac`）与 15 个附件（原写 2 作业 / 17 附件）；`MANUAL_CN.md` / `MANUAL.md` 同步修正。
+- **测试**：新增 `tests/integrity.test.ts`（8 例，覆盖时长下限估算与 `Content-Length` 解析）；`tests/azureProvider.test.ts` 与 `tests/googleProvider.test.ts` 各新增传输截断用例并更新成功断言。
+
 ## v2.0.11
 
 ### 改进
