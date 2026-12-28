@@ -12,6 +12,7 @@ import type { SynthesisOutcome, TTSProvider, TtsSegmentRequest } from '../provid
 import type { ToneId } from '../../../shared/types'
 import { buildAzureSsml, toneSupportsAzureStyle } from '../../../shared/toneRender'
 import { cloudFetch } from '../cloud/proxy'
+import { declaredContentLength, estimateMinDurationMs } from '../provider/integrity'
 
 export const AZURE_DEFAULT_OUTPUT_FORMAT = 'audio-24khz-48kbitrate-mono-mp3'
 const AZURE_SYNTHESIS_TIMEOUT_MS = 30_000
@@ -90,8 +91,18 @@ export class AzureTTSProvider implements TTSProvider {
 
     const buf = Buffer.from(await res.arrayBuffer())
     if (buf.length === 0) throw new Error('azure: empty audio response')
+
+    // 一次性 REST 无 turn.end / WordBoundary，三重校验对 Azure 全部失效：
+    // 截断的 MP3 只要能解码出非空 PCM 就会被当完整并永久缓存。用两项独立先验兜底：
+    //   1) 传输层：服务端宣告 Content-Length 时，实际收到字节不得少于宣告值（连接中途断开）；
+    //   2) 内容层：expectedMinMs 交给编排器，解码时长明显短于文本合理下限即判截断。
+    const expectedMinMs = estimateMinDurationMs(req.text, req.rate)
+    const declared = declaredContentLength(res.headers)
+    if (Number.isFinite(declared) && buf.length < declared) {
+      return { complete: false, serverEndMs: -1, spokenTail: '', expectedMinMs }
+    }
     await writeFile(outPath, buf)
 
-    return { complete: true, serverEndMs: -1, spokenTail: '' }
+    return { complete: true, serverEndMs: -1, spokenTail: '', expectedMinMs }
   }
 }

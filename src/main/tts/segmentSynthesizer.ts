@@ -6,6 +6,7 @@ import type { StereoPcm } from '../audioProcessor'
 import type { SegmentCache, SegmentVoiceSettings } from './segmentCache'
 import type { TTSProvider } from './provider/types'
 import { stripSymbols } from './provider/edgeTtsProvider'
+import { DURATION_FLOOR_TOLERANCE_MS } from './provider/integrity'
 
 /**
  * 完整性尾部对齐判定：服务端逐词文本（去空白标点）应与源文本（去空白标点）
@@ -184,6 +185,17 @@ export class SegmentSynthesizer {
             if (pcm.left.length === 0) {
               lastErr = new Error(t('tts.emptyAudio'))
               failReason = t('tts.emptyAudio')
+            } else if (
+              outcome.expectedMinMs != null &&
+              outcome.expectedMinMs > 0 &&
+              (pcm.left.length / pcm.sampleRate) * 1000 <
+                outcome.expectedMinMs - DURATION_FLOOR_TOLERANCE_MS
+            ) {
+              // 一次性 REST 引擎（Azure / Google）无服务端宣告终点与词边界：
+              // 解码时长明显短于文本合理时长下限（已按最快语速保守估算），
+              // 视为服务端/传输截断，触发重试，防止截断片段永久落盘缓存
+              lastErr = new Error(t('tts.audioTruncated'))
+              failReason = t('tts.connClosedEarly')
             } else {
               this.state.recordAttempt(attempt)
               await this.cache.write(key, pcm)
@@ -216,6 +228,17 @@ export class SegmentSynthesizer {
               // 流正常收尾但音频时长明显短于服务端宣告的语音终点：
               // 服务端提前 turn.end 丢掉尾部音频，按不完整处理触发重试，
               // 防止截断片段落盘缓存后永久复现“结尾几秒语音丢失”
+              lastErr = new Error(t('tts.audioTruncated'))
+              failReason = t('tts.connClosedEarly')
+            } else if (
+              outcome.expectedMinMs != null &&
+              outcome.expectedMinMs > 0 &&
+              (pcm.left.length / pcm.sampleRate) * 1000 <
+                outcome.expectedMinMs - DURATION_FLOOR_TOLERANCE_MS
+            ) {
+              // 一次性 REST 引擎（Azure / Google）无服务端宣告终点与词边界：
+              // 解码时长明显短于文本合理时长下限（已按最快语速保守估算），
+              // 视为服务端/传输截断，触发重试，防止截断片段永久落盘缓存
               lastErr = new Error(t('tts.audioTruncated'))
               failReason = t('tts.connClosedEarly')
             } else if (!isSpokenTailAligned(outcome.spokenTail, request.text)) {

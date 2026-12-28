@@ -40,6 +40,12 @@ export interface SynthesisOutcome {
   complete: boolean
   serverEndMs: number
   spokenTail: string
+  /**
+   * 解码后音频时长的「最小时长下限」（毫秒），用于无服务端元数据的一次性 REST provider
+   * （Azure / Google）检测截断：实际解码时长 < 该值 - 容差时视为截断并触发重试。
+   * 由文本字符数与语速推导的保守先验，未知或不适用时为 undefined / 0（编排器跳过该校验）。
+   */
+  expectedMinMs?: number
 }
 
 /**

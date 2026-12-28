@@ -14,6 +14,11 @@ vi.mock('../src/shared/i18n', () => ({
 
 const writeFileMock = vi.mocked(writeFile)
 
+/** 默认成功响应的 JSON 载荷（audioContent 为 base64） */
+const SUCCESS_JSON = JSON.stringify({
+  audioContent: Buffer.from('fakewav').toString('base64')
+})
+
 /** 请求体结构（与 Google text:synthesize REST 协议一致） */
 interface SynthesizeBody {
   input: { text: string }
@@ -58,7 +63,8 @@ beforeEach(() => {
     vi.fn(async () => ({
       ok: true,
       status: 200,
-      json: async () => ({ audioContent: Buffer.from('fakewav').toString('base64') })
+      headers: { get: () => null },
+      arrayBuffer: async () => Buffer.from(SUCCESS_JSON)
     }))
   )
 })
@@ -137,8 +143,12 @@ describe('GoogleProvider synthesizeSegment 结果与错误处理', () => {
       '/tmp/google-out.wav',
       Buffer.from('fakewav')
     )
-    // 云端一次性返回完整音频：恒 complete、无服务端终点、无词边界
-    expect(outcome).toEqual({ complete: true, serverEndMs: -1, spokenTail: '' })
+    // 云端一次性返回完整音频：complete、无服务端终点、无词边界；
+    // 另返回 expectedMinMs 时长下限供编排器检测截断
+    expect(outcome.complete).toBe(true)
+    expect(outcome.serverEndMs).toBe(-1)
+    expect(outcome.spokenTail).toBe('')
+    expect(outcome.expectedMinMs).toBeGreaterThan(0)
   })
 
   it('HTTP 500 → 抛错且错误信息含 cloud.googleFailed 键名', async () => {
@@ -151,6 +161,22 @@ describe('GoogleProvider synthesizeSegment 结果与错误处理', () => {
     await expect(
       provider.synthesizeSegment(baseReq(), '/tmp/out.wav', {}, () => false)
     ).rejects.toThrow('cloud.googleFailed')
+  })
+
+  it('Content-Length 宣告值大于实际字节 → complete:false（传输截断，不写文件）', async () => {
+    const small = JSON.stringify({ audioContent: Buffer.from('x').toString('base64') })
+    ;(globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: { get: (n: string) => (n.toLowerCase() === 'content-length' ? '9999' : null) },
+      arrayBuffer: async () => Buffer.from(small),
+      text: async () => ''
+    })
+    const provider = makeProvider()
+    const outcome = await provider.synthesizeSegment(baseReq(), '/tmp/out.wav', {}, () => false)
+    expect(outcome.complete).toBe(false)
+    expect(outcome.expectedMinMs).toBeGreaterThan(0)
+    expect(writeFileMock).not.toHaveBeenCalled()
   })
 
   it('isStopped() 为 true 时直接抛 stopped，且未发起 fetch 请求', async () => {

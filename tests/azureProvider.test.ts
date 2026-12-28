@@ -108,7 +108,11 @@ describe('AzureTTSProvider 结果与错误处理', () => {
       () => false
     )
     expect(writeFileMock).toHaveBeenCalledExactlyOnceWith('/tmp/azure-out.mp3', bytes)
-    expect(outcome).toEqual({ complete: true, serverEndMs: -1, spokenTail: '' })
+    expect(outcome.complete).toBe(true)
+    expect(outcome.serverEndMs).toBe(-1)
+    expect(outcome.spokenTail).toBe('')
+    // 一次性 REST 引擎：补齐 expectedMinMs 时长下限先验，供编排器检测截断
+    expect(outcome.expectedMinMs).toBeGreaterThan(0)
   })
 
   it('HTTP 401 → 抛错含状态码与正文（截断到 200 字符），且错误信息不含配置里的订阅密钥', async () => {
@@ -145,6 +149,53 @@ describe('AzureTTSProvider 结果与错误处理', () => {
       provider.synthesizeSegment(baseReq(), '/tmp/out.mp3', {}, () => false)
     ).rejects.toThrow('azure: empty audio response')
     expect(writeFileMock).not.toHaveBeenCalled()
+  })
+
+  it('Content-Length 宣告值大于实际收到字节 → complete:false（传输截断，不写文件）', async () => {
+    const bytes = Buffer.from('partial-mp3')
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: {
+        get: (n: string) =>
+          n.toLowerCase() === 'content-length' ? String(bytes.length + 100) : null
+      },
+      arrayBuffer: async () =>
+        bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+    })) as unknown as FetchMock
+    const provider = new AzureTTSProvider(makeConfig(), fetchImpl)
+
+    const outcome = await provider.synthesizeSegment(baseReq(), '/tmp/out.mp3', {}, () => false)
+    expect(outcome.complete).toBe(false)
+    expect(outcome.expectedMinMs).toBeGreaterThan(0)
+    expect(writeFileMock).not.toHaveBeenCalled()
+  })
+
+  it('expectedMinMs 随文本变长而增大、随语速加快而减小', async () => {
+    const fetchImpl = okResponse(Buffer.from('mp3'))
+    const provider = new AzureTTSProvider(makeConfig(), fetchImpl)
+
+    const short = await provider.synthesizeSegment(
+      baseReq({ text: '你好' }),
+      '/tmp/a.mp3',
+      {},
+      () => false
+    )
+    const long = await provider.synthesizeSegment(
+      baseReq({ text: '你好'.repeat(20) }),
+      '/tmp/b.mp3',
+      {},
+      () => false
+    )
+    expect(long.expectedMinMs).toBeGreaterThan(short.expectedMinMs as number)
+
+    const fast = await provider.synthesizeSegment(
+      baseReq({ text: '你好'.repeat(20), rate: 100 }),
+      '/tmp/c.mp3',
+      {},
+      () => false
+    )
+    expect(fast.expectedMinMs).toBeLessThan(long.expectedMinMs as number)
   })
 
   it('isStopped() 为 true → 直接抛 stopped，不发起 fetch', async () => {

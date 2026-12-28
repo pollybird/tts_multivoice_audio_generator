@@ -1,5 +1,6 @@
 import { writeFile } from 'fs/promises'
 import { createT } from '../../../shared/i18n'
+import { declaredContentLength, estimateMinDurationMs } from '../provider/integrity'
 import type {
   SynthesisOutcome,
   TTSProvider,
@@ -19,8 +20,10 @@ function clamp(v: number, min: number, max: number): number {
  * 因此不实现 synthesizeRaw 直通模式。
  *
  * 与 Edge / Piper Provider 的语义差异（调用方 SegmentSynthesizer 已天然兼容）：
- * - 云端一次性返回完整音频，不存在「服务端提前截断」，
- *   complete 恒为 true、serverEndMs 为 -1、spokenTail 为空字符串；
+ * - 云端一次性返回完整音频，无 turn.end / WordBoundary：serverEndMs 为 -1、spokenTail 为空；
+ *   另返回 expectedMinMs（文本合理时长下限）供编排器检测截断；
+ *   服务端宣告 Content-Length 但实际收到字节不足时 complete 置 false 触发重试，
+ *   避免截断音频（解码不报错误）被当作完整并永久落盘缓存；
  * - 发音人由构造参数固定（voiceName + languageCode），忽略 req.voice；
  * - rate / pitch / volume 按下方映射换算为 Google 的物理单位。
  */
@@ -93,10 +96,18 @@ export class GoogleProvider implements TTSProvider {
       throw new Error(createT()('cloud.googleFailed', { msg: `${response.status} ${body}` }))
     }
 
+    // 先取原始字节：既能校验传输层完整性（Content-Length），也能解析 JSON
+    const rawBuf = Buffer.from(await response.arrayBuffer())
+    const expectedMinMs = estimateMinDurationMs(req.text, req.rate)
+    const declared = declaredContentLength(response.headers)
+    if (Number.isFinite(declared) && rawBuf.length < declared) {
+      // 传输截断：响应体字节数少于服务端宣告值（连接中途断开），按不完整处理触发重试
+      return { complete: false, serverEndMs: -1, spokenTail: '', expectedMinMs }
+    }
     // audioContent 为 base64 编码的完整 WAV 文件
-    const data = (await response.json()) as { audioContent?: string }
+    const data = JSON.parse(rawBuf.toString('utf8')) as { audioContent?: string }
     const wav = Buffer.from(data.audioContent ?? '', 'base64')
     await writeFile(outPath, wav)
-    return { complete: true, serverEndMs: -1, spokenTail: '' }
+    return { complete: true, serverEndMs: -1, spokenTail: '', expectedMinMs }
   }
 }
