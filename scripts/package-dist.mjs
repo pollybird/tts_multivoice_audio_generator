@@ -153,6 +153,22 @@ try {
     if (typeof certFile === 'string' && certFile.length > 0 && !isAbsolute(certFile)) {
       config.win.signtoolOptions.certificateFile = join(ROOT, certFile)
     }
+    // 证书私钥密码不入库：从环境变量注入（CI 由仓库 Secrets.WIN_CODESIGN_PASSWORD 提供，
+    // 兼容 electron-builder 约定的 CSC_KEY_PASSWORD）。未设置时移除整个 signtoolOptions，
+    // 降级为未签名本地构建并告警——避免 electron-builder 因缺密码中断；
+    // CI 的「Verify Windows code signatures」步骤会确保发布产物确已签名。
+    if (platform === 'win' && config.win?.signtoolOptions) {
+      const certPassword = process.env.WIN_CODESIGN_PASSWORD ?? process.env.CSC_KEY_PASSWORD ?? ''
+      if (certPassword) {
+        config.win.signtoolOptions.certificatePassword = certPassword
+      } else {
+        console.warn(
+          '警告：未设置 WIN_CODESIGN_PASSWORD，本次 Windows 构建将不进行代码签名' +
+            '（本地开发可忽略；CI 发布必须在仓库 Secrets 中配置 WIN_CODESIGN_PASSWORD）。'
+        )
+        delete config.win.signtoolOptions
+      }
+    }
     const configPath = join(tmpDir, `electron-builder-${platform}-${arch}-${Date.now()}.json`)
     writeFileSync(configPath, JSON.stringify(config))
 

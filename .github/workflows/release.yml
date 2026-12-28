@@ -61,6 +61,9 @@ jobs:
     needs: build-linux
     env:
       RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      # 自签名证书私钥密码（仓库 Settings → Secrets and variables → Actions 配置 WIN_CODESIGN_PASSWORD）；
+      # 未配置时 package-dist.mjs 会降级为未签名构建，随后的签名校验步骤将让发布失败
+      WIN_CODESIGN_PASSWORD: ${{ secrets.WIN_CODESIGN_PASSWORD }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

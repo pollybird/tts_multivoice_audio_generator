@@ -35,11 +35,12 @@ win:
   icon: build/icon.ico
   executableName: edge-tts-roles
   # 自签名代码签名证书（build/win-codesign.pfx，公钥 build/win-codesign.cer 随仓库分发；
-  # 自签名无商业信任链，私钥与密码随仓库公开仅保证「发布者标识一致 + 防渠道篡改可校验」）。
+  # 自签名无商业信任链，仅保证「发布者标识一致 + 防渠道篡改可校验」）。
+  # 证书私钥密码不入库：构建时由环境变量 WIN_CODESIGN_PASSWORD 注入
+  # （CI 配置仓库 Secrets.WIN_CODESIGN_PASSWORD；本地未设置时 package-dist.mjs 降级为未签名构建）。
   # Windows 产物在 windows-latest runner 上原生构建，electron-builder 使用 signtool.exe 完成签名。
   signtoolOptions:
     certificateFile: build/win-codesign.pfx
-    certificatePassword: edge-tts-roles-win-sign
     signingHashAlgorithms:
       - sha256
   target:
